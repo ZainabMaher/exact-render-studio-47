@@ -1,5 +1,6 @@
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getOpportunity } from "@/lib/data";
 import { useProfile } from "@/lib/profile-context";
@@ -24,25 +25,50 @@ export const Route = createFileRoute("/opportunities/$id/analysis")({
 // No AI service is configured in this prototype.
 const AI_CONFIGURED = false;
 
-type State = "loading" | "insufficient" | "unavailable" | "error";
+type State = "idle" | "analyzing" | "success" | "insufficient" | "unavailable" | "error";
+
+type Result = { relevant: string[]; gaps: string[]; nextSteps: string[] };
+
+// Placeholder for the real AI request. When an AI service is configured,
+// replace this with an actual call that returns a Result.
+async function runAnalysis(): Promise<Result> {
+  throw new Error("AI service is not configured.");
+}
 
 function Analysis() {
   const o = Route.useLoaderData();
   const { profile, isSample } = useProfile();
-  const [state, setState] = useState<State>("loading");
+  const [state, setState] = useState<State>("idle");
+  const [result, setResult] = useState<Result | null>(null);
   const [showDemo, setShowDemo] = useState(false);
 
   const enough = [profile.skills, profile.projects, profile.experience].some((v) => v.trim().length > 2);
 
+  // Reset when the profile or opportunity changes so stale results are never shown.
   useEffect(() => {
-    setState("loading");
-    const t = setTimeout(() => {
-      if (!enough) setState("insufficient");
-      else if (!AI_CONFIGURED) setState("unavailable");
-      else setState("error");
-    }, 500);
-    return () => clearTimeout(t);
-  }, [enough, o.id]);
+    setState("idle");
+    setResult(null);
+    setShowDemo(false);
+  }, [profile, o.id]);
+
+  async function analyze() {
+    if (!enough) {
+      setState("insufficient");
+      return;
+    }
+    if (!AI_CONFIGURED) {
+      setState("unavailable");
+      return;
+    }
+    setState("analyzing");
+    try {
+      const r = await runAnalysis();
+      setResult(r);
+      setState("success");
+    } catch {
+      setState("error");
+    }
+  }
 
   // Simple keyword comparison, used only for the labeled demonstration.
   const mine = profile.skills.toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
@@ -60,22 +86,49 @@ function Analysis() {
       </p>
 
       <div className="mt-8">
-        {state === "loading" && (
-          <Notice title="Preparing analysis…" tone="muted">Checking your profile and the selected opportunity.</Notice>
+        {state === "idle" && (
+          <Notice title="Ready to analyze" tone="muted">
+            Compare your saved profile against this opportunity to see relevant skills, potential gaps, and recommended next steps.
+            <Button size="sm" className="mt-4" onClick={analyze}>Run analysis</Button>
+          </Notice>
         )}
+
+        {state === "analyzing" && (
+          <Notice title="Analyzing your fit…" tone="muted">
+            <span className="inline-flex items-center gap-2">
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              This may take a moment. Please don't close this page.
+            </span>
+          </Notice>
+        )}
+
+        {state === "success" && result && (
+          <div className="space-y-4">
+            <Section title="Relevant Skills" items={result.relevant} />
+            <Section title="Potential Gaps" items={result.gaps} />
+            <Section title="Recommended Next Steps" items={result.nextSteps} />
+            <Button size="sm" variant="outline" onClick={analyze}>Run again</Button>
+          </div>
+        )}
+
         {state === "insufficient" && (
           <Notice title="Not enough profile information" tone="warning">
             Add skills, projects, or experience to your profile before analyzing your fit.
             <Button asChild size="sm" className="mt-4"><Link to="/profile">Edit profile</Link></Button>
           </Notice>
         )}
+
         {state === "error" && (
-          <Notice title="Something went wrong" tone="error">The analysis could not be completed. Please try again.</Notice>
+          <Notice title="Something went wrong" tone="error">
+            The analysis could not be completed. Please try again.
+            <Button size="sm" variant="outline" className="mt-4" onClick={analyze}>Try again</Button>
+          </Notice>
         )}
+
         {state === "unavailable" && (
           <>
             <Notice title="Real AI analysis is currently unavailable" tone="warning">
-              No AI service is configured for SkillBridge Lite yet, so no AI analysis has been performed.
+              No AI service has been configured for SkillBridge Lite yet, so no AI analysis has been performed.
               {!showDemo && (
                 <Button size="sm" variant="outline" className="mt-4" onClick={() => setShowDemo(true)}>
                   Show demonstration example
