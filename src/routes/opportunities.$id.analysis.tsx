@@ -4,6 +4,8 @@ import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getOpportunity } from "@/lib/data";
 import { useProfile } from "@/lib/profile-context";
+import { useServerFn } from "@tanstack/react-start";
+import { analyzeFit, type FitResult } from "@/lib/fit-analysis.functions";
 
 export const Route = createFileRoute("/opportunities/$id/analysis")({
   loader: ({ params }) => {
@@ -22,24 +24,15 @@ export const Route = createFileRoute("/opportunities/$id/analysis")({
   component: Analysis,
 });
 
-// No AI service is configured in this prototype.
-const AI_CONFIGURED = false;
-
-type State = "idle" | "analyzing" | "success" | "insufficient" | "unavailable" | "error";
-
-type Result = { relevant: string[]; gaps: string[]; nextSteps: string[] };
-
-// Placeholder for the real AI request. When an AI service is configured,
-// replace this with an actual call that returns a Result.
-async function runAnalysis(): Promise<Result> {
-  throw new Error("AI service is not configured.");
-}
+type State = "idle" | "analyzing" | "success" | "insufficient" | "unavailable" | "invalid" | "error";
 
 function Analysis() {
   const o = Route.useLoaderData();
   const { profile, isSample } = useProfile();
   const [state, setState] = useState<State>("idle");
-  const [result, setResult] = useState<Result | null>(null);
+  const [result, setResult] = useState<FitResult | null>(null);
+  const [message, setMessage] = useState("");
+  const run = useServerFn(analyzeFit);
   const [showDemo, setShowDemo] = useState(false);
 
   const enough = [profile.skills, profile.projects, profile.experience].some((v) => v.trim().length > 2);
@@ -56,16 +49,19 @@ function Analysis() {
       setState("insufficient");
       return;
     }
-    if (!AI_CONFIGURED) {
-      setState("unavailable");
-      return;
-    }
     setState("analyzing");
     try {
-      const r = await runAnalysis();
-      setResult(r);
-      setState("success");
+      const { id: _id, ...opportunity } = o;
+      const r = await run({ data: { profile, opportunity } });
+      if (r.ok) {
+        setResult(r.result);
+        setState("success");
+      } else {
+        setMessage(r.message);
+        setState(r.kind);
+      }
     } catch {
+      setMessage("The analysis could not be completed. Please try again.");
       setState("error");
     }
   }
@@ -104,9 +100,10 @@ function Analysis() {
 
         {state === "success" && result && (
           <div className="space-y-4">
-            <Section title="Relevant Skills" items={result.relevant} />
-            <Section title="Potential Gaps" items={result.gaps} />
-            <Section title="Recommended Next Steps" items={result.nextSteps} />
+            <p className="text-xs text-muted-foreground">AI-generated analysis based only on your saved profile. It is guidance, not a prediction of hiring outcomes.</p>
+            <Section title="Relevant Skills" empty="No clearly relevant skills were found in your profile." items={result.relevantSkills.map((r) => ({ h: r.item, d: `Evidence: ${r.evidence} — ${r.relevance}` }))} />
+            <Section title="Potential Gaps" empty="No gaps were identified." items={result.potentialGaps.map((g) => ({ h: g.requirement, d: g.reason }))} />
+            <Section title="Recommended Next Steps" empty="No next steps suggested." items={result.recommendedNextSteps.map((n) => ({ h: n.action, d: n.reason }))} />
             <Button size="sm" variant="outline" onClick={analyze}>Run again</Button>
           </div>
         )}
@@ -118,9 +115,16 @@ function Analysis() {
           </Notice>
         )}
 
+        {state === "invalid" && (
+          <Notice title="The result couldn't be verified" tone="error">
+            {message}
+            <Button size="sm" variant="outline" className="mt-4" onClick={analyze}>Try again</Button>
+          </Notice>
+        )}
+
         {state === "error" && (
           <Notice title="Something went wrong" tone="error">
-            The analysis could not be completed. Please try again.
+            {message || "The analysis could not be completed. Please try again."}
             <Button size="sm" variant="outline" className="mt-4" onClick={analyze}>Try again</Button>
           </Notice>
         )}
@@ -128,7 +132,8 @@ function Analysis() {
         {state === "unavailable" && (
           <>
             <Notice title="Real AI analysis is currently unavailable" tone="warning">
-              No AI service has been configured for SkillBridge Lite yet, so no AI analysis has been performed.
+              {message} No AI analysis has been performed.
+              <Button size="sm" variant="outline" className="mt-4" onClick={analyze}>Try again</Button>
               {!showDemo && (
                 <Button size="sm" variant="outline" className="mt-4" onClick={() => setShowDemo(true)}>
                   Show demonstration example
@@ -141,13 +146,12 @@ function Analysis() {
                   Demonstration example — not an AI analysis. Based only on a simple keyword match of listed skills.
                 </p>
                 <div className="space-y-4">
-                  <Section title="Relevant Skills" items={matched.length ? matched : ["No listed skills match exactly."]} />
-                  <Section title="Potential Gaps" items={gaps.length ? gaps : ["No gaps among the listed required skills."]} />
+                  <Section title="Relevant Skills" empty="No listed skills match exactly." items={matched.map((m) => ({ h: m }))} />
+                  <Section title="Potential Gaps" empty="No gaps among the listed required skills." items={gaps.map((g) => ({ h: g }))} />
                   <Section
                     title="Recommended Next Steps"
-                    items={gaps.length
-                      ? gaps.map((g) => `Build a small project that demonstrates ${g}, then add it to your profile.`)
-                      : ["Highlight projects that show these skills in your profile."]}
+                    empty="Highlight projects that show these skills in your profile."
+                    items={gaps.map((g) => ({ h: `Build a small project that demonstrates ${g}, then add it to your profile.` }))}
                   />
                 </div>
               </div>
@@ -169,11 +173,22 @@ function Notice({ title, tone, children }: { title: string; tone: "muted" | "war
   );
 }
 
-function Section({ title, items }: { title: string; items: string[] }) {
+function Section({ title, items, empty }: { title: string; items: { h: string; d?: string }[]; empty: string }) {
   return (
     <div className="rounded-xl border bg-card p-5 shadow-card">
       <h3 className="font-semibold">{title}</h3>
-      <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-muted-foreground">{items.map((i) => <li key={i}>{i}</li>)}</ul>
+      {items.length === 0 ? (
+        <p className="mt-2 text-sm text-muted-foreground">{empty}</p>
+      ) : (
+        <ul className="mt-2 list-disc space-y-2 pl-5 text-sm">
+          {items.map((i, k) => (
+            <li key={k}>
+              <span className="font-medium text-foreground">{i.h}</span>
+              {i.d && <span className="block text-muted-foreground">{i.d}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
