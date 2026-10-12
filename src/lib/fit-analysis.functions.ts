@@ -53,7 +53,7 @@ Rules:
 export const analyzeFit = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => z.object({ profile: ProfileSchema, opportunity: OpportunitySchema }).parse(d))
   .handler(async ({ data }): Promise<FitResponse> => {
-    const key = process.env.LOVABLE_API_KEY;
+    const key = process.env["LOVABLE_API_KEY"];
     if (!key) return { ok: false, kind: "unavailable", message: "The AI service is not configured for this app." };
 
     const input = `PROFILE:\n${JSON.stringify(data.profile, null, 2)}\n\nOPPORTUNITY:\n${JSON.stringify(data.opportunity, null, 2)}`;
