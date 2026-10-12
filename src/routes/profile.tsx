@@ -75,7 +75,6 @@ function ProfilePage() {
         ))}
         <div className="flex items-center gap-3">
           <Button type="submit">Save profile</Button>
-          {saved && <span className="text-sm text-success">Profile saved.</span>}
         </div>
       </form>
     </section>
